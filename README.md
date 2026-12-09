@@ -17,6 +17,13 @@ Free GPU compute for <b style="color:#e6edf3">any coding agent</b> — Claude Co
 <img src="https://img.shields.io/badge/protocol-MCP%20stdio-e6edf3?style=flat-square&labelColor=0d1117">
 </p>
 
+<p>
+<img src="https://img.shields.io/github/stars/SPARKEDIX/spark-gpu?style=flat-square&labelColor=0d1117&color=f5a623">
+<img src="https://img.shields.io/github/forks/SPARKEDIX/spark-gpu?style=flat-square&labelColor=0d1117&color=f5a623">
+<img src="https://img.shields.io/github/issues/SPARKEDIX/spark-gpu?style=flat-square&labelColor=0d1117&color=58a6ff">
+<img src="https://img.shields.io/github/last-commit/SPARKEDIX/spark-gpu?style=flat-square&labelColor=0d1117&color=58a6ff">
+</p>
+
 <br>
 
 <table align="center" style="border-collapse:separate; border-spacing:10px;">
