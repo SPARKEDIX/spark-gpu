@@ -1,0 +1,13 @@
+# runtime state — never committed
+monitor.json
+monitor.log
+monitor_ctl.json
+
+# local creds / sessions (profiles live outside this repo anyway)
+*.token.json
+sessions.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
