@@ -2,44 +2,79 @@
 
 # ⚡ Spark GPU
 
-**Headless multi-account Google Colab GPU access — for any coding agent.**
+**Free GPU compute for ANY coding agent — Claude Code · Cursor · OpenCode · anything MCP.**
 
-Turn your free Google Colab GPUs (Tesla T4) into a private compute cluster.
-One MCP server, many accounts, zero browsers — jobs keep running while the
-monitor auto-failovers across accounts.
+![MIT License](https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=f5a623)
+![Python](https://img.shields.io/badge/python-3.10%2B-0d1117?style=flat-square&labelColor=f5a623)
+![Platform](https://img.shields.io/badge/platform-Linux%20·%20macOS%20·%20Windows-0d1117?style=flat-square&labelColor=f5a623)
+![MCP](https://img.shields.io/badge/protocol-MCP%20stdio-0d1117?style=flat-square&labelColor=f5a623)
 
-```
-⚡ 15 tools · MIT Licensed · Python 3.10+ · OpenCode / Claude Code / Cursor
-```
+Turn your **free Google Colab GPUs** (Tesla T4) into a private, multi-account compute cluster — headless, token-safe, with automatic failover between accounts. No browser after the one-time login. No GPU purchases.
 
 </div>
 
 ---
 
-## What it does
+## ✨ Highlights
 
 | | |
 |---|---|
-| 🖥️ **Headless** | Provision GPUs & run training from your terminal/agent. Browser needed only once per account (login). |
-| 👥 **Multi-account** | Each Google account = isolated profile (own token + own sessions). Add unlimited accounts. |
-| 🔁 **Auto-failover** | Background monitor detects quota/limit/session death and switches the job to the next healthy account — without touching other running work. |
-| 🔐 **Token-safe** | Tokens stay in your local `~/.config/colab-cli/accounts/<name>/token.json` (600 perms). Nothing is ever uploaded or shared. |
+| 🖥️ **Headless** | Provision GPU runtimes & run training straight from your agent. Browser is needed **once per account** (for sign-in). |
+| 👥 **Multi-account** | Every Google account is an isolated profile — own token, own sessions. Add as many as you like. |
+| 🔁 **Auto-failover** | A background monitor watches all accounts. On quota/limit/session death it relaunches the job on the next healthy account — other jobs never stop. |
+| 🔐 **Token-safe** | Tokens live only in `~/.config/colab-cli/accounts/<name>/token.json` (600 permissions). Never uploaded anywhere. |
+| 🔌 **Agent-agnostic** | Standard MCP over stdio — works with **any** MCP client. |
 
-## Quick start
+---
+
+## 🚀 Quick start
 
 ```bash
-# 1. Install Google's Colab CLI (one time)
+# 1) Install Google's Colab CLI (once)
 uv tool install google-colab-cli
 
-# 2. Run the MCP server
+# 2) Run the MCP server
 python spark_gpu_mcp.py
 ```
 
-### Register in OpenCode (`~/.config/opencode/opencode.json`)
+### Connect your agent
+
+<details>
+<summary><b>Claude Code</b></summary>
+
+```bash
+claude mcp add spark-gpu -- python /abs/path/to/spark_gpu_mcp.py
+# verify
+claude mcp list
+```
+
+</details>
+
+<details>
+<summary><b>Cursor</b></summary>
+
+Add to `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "spark-gpu": {
+      "command": "python",
+      "args": ["/abs/path/to/spark_gpu_mcp.py"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>OpenCode</b></summary>
+
+Add to `~/.config/opencode/opencode.json`:
 
 ```jsonc
 {
-  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
       "spark-gpu": {
@@ -52,65 +87,88 @@ python spark_gpu_mcp.py
 }
 ```
 
-> `"protocol": "legacy"` is required — this server speaks classic MCP.
+> `"protocol": "legacy"` is required **only for OpenCode** (it probes a newer protocol first).
 
-## First run
+</details>
+
+<details>
+<summary><b>Any MCP client</b></summary>
+
+Point your client at `python /abs/path/to/spark_gpu_mcp.py` — or use `npx`-style launchers:
+
+```json
+{ "command": "python", "args": ["/abs/path/to/spark_gpu_mcp.py"] }
+```
+
+</details>
+
+---
+
+## 🧪 First run (one-time login)
 
 ```
-1. Agent: call  account_begin_login  (account: "main")
-2. You  : open the returned URL → sign in → approve
-3. Agent: call  account_finish_login  (code: "…")
-4. Done  → call session_new --gpu T4 → session_exec → train 🚀
+1. Ask your agent to call  account_begin_login(account:"main")
+2. You open the returned Google URL → sign in → Approve
+3. Paste the authorization code back → agent calls account_finish_login(code:"...")
+4. Done → session_new(gpu:"T4") → session_exec → train 🚀
 ```
 
-## Tools
+---
 
-**Accounts**
-| Tool | Purpose |
-|---|---|
-| `account_begin_login` | Start sign-in → returns OAuth URL |
-| `account_finish_login` | Submit authorization code to finish login |
-| `account_list` | Profiles + auth status + session counts |
-| `account_remove` | Delete a profile |
+## 🛠 Tools
 
-**Sessions**
-| Tool | Purpose |
+### Accounts
+| Tool | What it does |
 |---|---|
-| `session_new` | Provision runtime (`--gpu T4 / A100 / L4`) |
-| `session_list` / `session_status` | List / inspect |
-| `session_exec` | Run code (or a local file) on the VM |
-| `session_install` | Install packages (uv/pip) |
-| `session_stop` | Terminate + free GPU |
+| `account_begin_login` | Start sign-in → returns the OAuth URL |
+| `account_finish_login` | Submit the authorization code to finish login |
+| `account_list` | All profiles + auth status + session counts |
+| `account_remove` | Delete a profile (token + local metadata) |
 
-**Files & info**
-| Tool | Purpose |
+### Sessions
+| Tool | What it does |
 |---|---|
-| `file_upload` / `file_download` / `file_list` | Move files |
+| `session_new` | Provision a runtime — `gpu: "T4"` free / `"A100"`, `"L4"` paid |
+| `session_list` / `session_status` | List sessions / inspect hardware & state |
+| `session_exec` | Run code (or a local file via `file:`) on the VM |
+| `session_install` | Install packages on the VM (uv → pip) |
+| `session_stop` | Terminate a session & free the GPU |
+
+### Files & Info
+| Tool | What it does |
+|---|---|
+| `file_upload` / `file_download` / `file_list` | Move files to/from the VM |
 | `usage` | Compute-unit balance |
-| `sessions_all` | All accounts at a glance |
+| `sessions_all` | Every account at a glance |
 
-## Monitor (auto-failover)
+---
+
+## 🔁 Monitor — auto-failover
 
 ```bash
 python spark_gpu_monitor.py --job mytrain --script train.py --gpu T4 --interval 60
+
 python spark_gpu_monitor.py --status          # live state
 # stop → write {"action":"stop"} to monitor_ctl.json
 ```
 
-- Probes every account via `usage`; marks limited accounts on quota errors, terminated sessions, or (optional) low paid balance (`--min-balance 10`)
-- On failure: creates a fresh session on the next healthy account and re-runs the job
-- **Tip:** make your script checkpoint (`torch.save`) and accept `--resume` — failover then resumes, not restarts
+**How it decides:**
+- probes each account with `usage` — quota errors / terminated sessions → account marked *limited*, 15-min backoff
+- optional paid-balance guard: `--min-balance 10`
+- when a job's session dies or creation is quota-blocked → fresh session on the **next healthy account**, job re-runs
 
-## Anti-abuse note 🛡️
-
-Google disallows *using multiple free accounts to bypass usage/limits*. Use
-this for legitimate multi-account setups (separate real accounts, family,
-paid plans). Abusing free tier risks **account bans** — don't farm the free
-pool. Free T4 sessions have ~12 h max runtime and unpublished weekly quotas.
-
-## License
-
-[MIT](LICENSE) — made with ⚡ by SPARKEDIX.
+**Best practice:** checkpoint your training (`torch.save`) and accept a `--resume` flag — failover then *resumes* instead of restarting.
 
 ---
-*Not affiliated with Google. Uses the official `google-colab-cli` under the hood.*
+
+## ⚠️ Anti-abuse note
+
+Google disallows using multiple **free** accounts to farm/limit-bypass. Use this for legitimate setups (separate real accounts, family, paid plans) — abusing the free pool risks **account bans**. Free T4 sessions max out around ~12 h per session with unpublished weekly quotas.
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) · built with ⚡ by SPARKEDIX.
+
+*Not affiliated with Google. Wraps the official `google-colab-cli`.*
