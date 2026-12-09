@@ -1,6 +1,6 @@
 <div align="center">
 
-<p><img src="https://img.shields.io/badge/⚡%20SPARK%20GPU-v1.0-0d1117?style=for-the-badge&logo=lightning&logoColor=f5a623&labelColor=0d1117" alt="Spark GPU"></p>
+<p><img src="https://img.shields.io/badge/⚡%20SPARK%20GPU-v2.0%20zero-setup-0d1117?style=for-the-badge&logo=lightning&logoColor=f5a623&labelColor=0d1117" alt="Spark GPU"></p>
 
 # Free GPU compute for any coding agent
 
@@ -33,12 +33,17 @@ Turn free Google Colab GPUs into a **private, multi-account compute cluster** �
 
 ---
 
-## 🚀 Quick start
+## 🚀 Quick start — **zero setup**
 
-| | |
-|---|---|
-| **1 · Install Google's Colab CLI**<br><sub>`uv tool install google-colab-cli`</sub> | **2 · Run the MCP server**<br><sub>`python spark_gpu_mcp.py`</sub> |
-| **3 · Connect your agent**<br><sub>pick your client below ↓</sub> | **4 · Login once**<br><sub>agent calls `account_begin_login` → URL → approve → paste code</sub> |
+```bash
+# 1) Run the MCP server (it installs everything itself — yes, really)
+python spark_gpu_mcp.py
+# or: ./spark-gpu.sh   (Linux/macOS)   ·   spark-gpu.cmd (Windows)
+```
+
+> ⚡ On first GPU use, the server creates a **private isolated runtime** — it
+> auto-installs Google's Colab CLI + OAuth libraries into its own venv. You
+> never install anything manually. Then connect your agent ↓
 
 ### Connect your agent
 

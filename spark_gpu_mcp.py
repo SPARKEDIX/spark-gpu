@@ -1,31 +1,29 @@
-"""Spark GPU — headless multi-account Google Colab MCP server.
+"""Spark GPU — headless multi-account Google Colab MCP server (self-bootstrapping).
 
-Bridges a coding agent (OpenCode, Claude Code, Cursor, ...) to Google Colab's
-free/paid GPUs. Each Google account is an isolated profile (own token + own
-sessions), so heavy jobs can run across accounts without stopping anything.
+⚡ ZERO-SETUP: the server installs its own private runtime (google-colab-cli
+   + google-auth-oauthlib) into an isolated venv on first run. Users never
+   touch a terminal for setup — they only run this file (or the launchers).
 
-Run (after `uv tool install google-colab-cli`):
+Agent-agnostic: standard MCP over stdio (JSON-RPC 2.0, newline-delimited).
+Works with OpenCode, Claude Code, Cursor, Gemini CLI, any MCP client.
 
+Usage:
     python spark_gpu_mcp.py
 
-Register in OpenCode `~/.config/opencode/opencode.json`:
-
+Register with your client, e.g. OpenCode (~/.config/opencode/opencode.json):
     {
-      "mcp": {
-        "servers": {
-          "spark-gpu": {
-            "type": "local",
-            "command": ["python", "spark_gpu_mcp.py"],
-            "protocol": "legacy"
-          }
+      "mcp": { "servers": {
+        "spark-gpu": {
+          "type": "local",
+          "command": ["python", "/abs/path/to/spark_gpu_mcp.py"],
+          "protocol": "legacy"
         }
-      }
+      } }
     }
-
-Protocol: MCP over stdio, JSON-RPC 2.0, newline-delimited.
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
 import shutil
@@ -34,36 +32,89 @@ import sys
 import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ACCOUNTS_DIR = os.path.join(
-    os.path.expanduser("~/.config/colab-cli/accounts")
+ACCOUNTS_DIR = os.path.join(os.path.expanduser("~/.config/colab-cli/accounts"))
+SPARK_DIR = os.path.join(
+    os.path.expanduser("~/.config/opencode/spark-gpu")
 )
+RUNTIME_DIR = os.environ.get(
+    "SPARK_GPU_RUNTIME_DIR",
+    os.path.join(SPARK_DIR, "runtime"),
+)
+WORKDIR = os.path.join(SPARK_DIR, "work")
 REMOTE_REDIRECT_URI = "https://sdk.cloud.google.com/applicationdefaultauthcode.html"
-SCOPES = [
-    "openid",
-    "https://www.googleapis.com/auth/userinfo.profile",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/cloud-platform",
-    "https://www.googleapis.com/auth/colaboratory",
-    "https://www.googleapis.com/auth/drive.file",
-]
 CLIENT_CONFIG = os.path.join(BASE_DIR, "oauth_config.json")
+MAX_RUNTIME_WAIT = 240  # seconds for first-time auto-install
 
-_PENDING_FLOWS: dict[str, dict] = {}
+_PENDING_LOGINS: dict[str, dict] = {}
 
 
 # --------------------------------------------------------------------------
-# Colab CLI resolution (cross-platform)
+# Runtime bootstrap (auto-install google-colab-cli)
 # --------------------------------------------------------------------------
-def resolve_colab_cmd() -> list[str]:
-    """Return the command that runs google-colab-cli.
+def _venv_python() -> str:
+    if sys.platform == "win32":
+        return os.path.join(RUNTIME_DIR, "venv", "Scripts", "python.exe")
+    return os.path.join(RUNTIME_DIR, "venv", "bin", "python")
 
-    Prefers the `colab` executable on PATH; falls back to
-    `python -m colab_cli.cli` in the current interpreter.
-    """
-    exe = shutil.which("colab")
-    if exe:
-        return [exe]
-    return [sys.executable, "-u", "-m", "colab_cli.cli"]
+
+def runtime_ready() -> bool:
+    py = _venv_python()
+    if not os.path.exists(py):
+        return False
+    base = os.path.dirname(os.path.dirname(py))  # venv root
+    if sys.platform == "win32":
+        sp = os.path.join(base, "Lib", "site-packages")
+    else:
+        candidates = glob.glob(os.path.join(base, "lib", "python*", "site-packages"))
+        sp = candidates[0] if candidates else os.path.join(base, "lib", "site-packages")
+    return os.path.exists(os.path.join(sp, "spark_gpu_keyring.py"))
+
+
+def ensure_runtime(progress: bool = True) -> str:
+    """Create the private venv + install deps if missing. Returns venv python."""
+    py = _venv_python()
+    if os.path.exists(py):
+        return py
+
+    os.makedirs(RUNTIME_DIR, exist_ok=True)
+    uv = shutil.which("uv")
+    try:
+        if uv:
+            subprocess.run([uv, "venv", os.path.join(RUNTIME_DIR, "venv")],
+                           check=True, timeout=120,
+                           capture_output=True, text=True)
+            subprocess.run(
+                [uv, "pip", "install", "--python", py,
+                 "google-colab-cli", "google-auth-oauthlib"],
+                check=True, timeout=MAX_RUNTIME_WAIT,
+                capture_output=True, text=True,
+            )
+        else:
+            base_py = shutil.which("python") or sys.executable
+            subprocess.run([base_py, "-m", "venv", os.path.join(RUNTIME_DIR, "venv")],
+                           check=True, timeout=120,
+                           capture_output=True, text=True)
+            subprocess.run(
+                [py, "-m", "pip", "install", "--quiet",
+                 "google-colab-cli", "google-auth-oauthlib"],
+                check=True, timeout=MAX_RUNTIME_WAIT,
+                capture_output=True, text=True,
+            )
+        # install the per-profile keyring backend into the runtime venv
+        sp = os.path.join(RUNTIME_DIR, "venv", "Lib", "site-packages") \
+            if sys.platform == "win32" else os.path.join(
+                RUNTIME_DIR, "venv", "lib", "site-packages")
+        os.makedirs(sp, exist_ok=True)
+        shutil.copy2(
+            os.path.join(BASE_DIR, "spark_gpu_keyring.py"),
+            os.path.join(sp, "spark_gpu_keyring.py"),
+        )
+        return py
+    except Exception as exc:
+        raise RuntimeError(
+            f"Auto-bootstrap failed ({exc}). Install manually: "
+            "`uv tool install google-colab-cli`."
+        ) from exc
 
 
 # --------------------------------------------------------------------------
@@ -99,7 +150,7 @@ def list_profiles() -> list[dict]:
     return out
 
 
-def colab_env(account: str) -> dict:
+def colab_env(account: str, py: str) -> dict:
     env = dict(os.environ)
     env.pop("PYTHON_KEYRING_BACKEND", None)
     env["PYTHON_KEYRING_BACKEND"] = "spark_gpu_keyring.FileKeyring"
@@ -110,12 +161,14 @@ def colab_env(account: str) -> dict:
 
 
 def run_colab(account: str, args: list[str], timeout: int = 120,
-              stdin_data: str | None = None) -> dict:
-    cmd = resolve_colab_cmd() + ["--config", profile_sessions_path(account)] + args
+              stdin_data: str | None = None, py: str | None = None) -> dict:
+    py = py or _venv_python()
+    cmd = [py, "-u", "-m", "colab_cli.cli",
+           "--config", profile_sessions_path(account)] + args
     try:
         proc = subprocess.run(
             cmd, input=stdin_data, capture_output=True, text=True,
-            timeout=timeout, env=colab_env(account),
+            timeout=timeout, env=colab_env(account, py),
             encoding="utf-8", errors="replace",
         )
         return {
@@ -133,46 +186,57 @@ def run_colab(account: str, args: list[str], timeout: int = 120,
 
 
 # --------------------------------------------------------------------------
-# OAuth login
+# OAuth login (via detached helper running in the runtime venv)
 # --------------------------------------------------------------------------
-def begin_login(account: str) -> str:
-    from google_auth_oauthlib.flow import InstalledAppFlow
-    if account in _PENDING_FLOWS:
-        return _PENDING_FLOWS[account]["url"]
-    if not os.path.exists(CLIENT_CONFIG):
-        raise FileNotFoundError(
-            "oauth_config.json missing (install google-colab-cli or copy the "
-            "file from the package)"
-        )
-    client_config = json.load(open(CLIENT_CONFIG, encoding="utf-8"))
-    flow = InstalledAppFlow.from_client_config(client_config, SCOPES)
-    flow.redirect_uri = REMOTE_REDIRECT_URI
-    auth_url, _ = flow.authorization_url(prompt="consent", token_usage="remote")
-    _PENDING_FLOWS[account] = {"flow": flow, "url": auth_url, "created": time.time()}
-    return auth_url
+def begin_login(account: str, py: str | None = None) -> dict:
+    py = py or _venv_python()
+    os.makedirs(WORKDIR, exist_ok=True)
+    url_file = os.path.join(WORKDIR, f"login_url_{account}.txt")
+    code_file = os.path.join(WORKDIR, f"login_code_{account}.txt")
+    result_file = os.path.join(WORKDIR, f"login_result_{account}.txt")
+    for f in (url_file, code_file, result_file):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+
+    helper = os.path.join(BASE_DIR, "spark_gpu_login_helper.py")
+    proc = subprocess.Popen(
+        [py, "-u", helper, account, WORKDIR],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    _PENDING_LOGINS[account] = {
+        "url_file": url_file, "code_file": code_file,
+        "result_file": result_file, "proc": proc,
+    }
+    # wait for URL (max 30s)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if os.path.exists(url_file):
+            url = open(url_file, encoding="utf-8").read().strip()
+            if url:
+                return {"ok": True, "account": account, "url": url,
+                        "instructions": "Open the URL, sign in, approve, and "
+                                        "paste the authorization code via "
+                                        "account_finish_login."}
+        time.sleep(0.5)
+    return {"ok": False, "error": "Timed out generating login URL."}
 
 
 def finish_login(account: str, code: str) -> dict:
-    pending = _PENDING_FLOWS.pop(account, None)
+    pending = _PENDING_LOGINS.pop(account, None)
     if not pending:
         return {"ok": False, "error": "No pending login. Call account_begin_login first."}
-    flow = pending["flow"]
-    flow.oauth2session.scope = None
-    try:
-        token = flow.fetch_token(code=code)
-    except Exception as exc:
-        return {"ok": False, "error": f"Token exchange failed: {exc}"}
-    flow.oauth2session.scope = token.get("scope")
-    os.makedirs(profile_dir(account), exist_ok=True)
-    token_path = os.path.join(profile_dir(account), "token.json")
-    with open(token_path, "w", encoding="utf-8") as fh:
-        json.dump({"service": "google-colab-cli", "username": "oauth_token",
-                   "value": flow.credentials.to_json()}, fh)
-    try:
-        os.chmod(token_path, 0o600)
-    except Exception:
-        pass
-    return {"ok": True, "account": account}
+    with open(pending["code_file"], "w", encoding="utf-8") as fh:
+        fh.write(code.strip())
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        if os.path.exists(pending["result_file"]):
+            data = json.load(open(pending["result_file"], encoding="utf-8"))
+            return data
+        time.sleep(0.5)
+    return {"ok": False, "error": "Timed out waiting for login completion."}
 
 
 # --------------------------------------------------------------------------
@@ -205,6 +269,10 @@ TOOLS = [
      "inputSchema": {"type": "object",
                      "properties": {"account": {"type": "string"}},
                      "required": ["account"]}},
+    {"name": "runtime_status",
+     "description": "Show the self-bootstrap runtime state (venv ready?, "
+                    "installed packages, profile count).",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "session_new",
      "description": "Provision a fresh Colab runtime on an account. Use "
                     "gpu='T4' (free tier), or 'A100'/'L4' with paid plans.",
@@ -287,22 +355,23 @@ def handle_call(name: str, args: dict) -> dict:
     try:
         if name == "account_begin_login":
             account = str(args["account"])
-            url = begin_login(account)
-            return {"ok": True, "account": account, "url": url,
-                    "instructions": "Open this URL in a browser, sign in, "
-                                    "approve, and send the authorization code "
-                                    "to account_finish_login."}
+            return begin_login(account)
         if name == "account_finish_login":
             return finish_login(str(args["account"]), str(args["code"]))
         if name == "account_list":
             return {"ok": True, "accounts": list_profiles()}
         if name == "account_remove":
             account = str(args["account"])
-            import shutil as _shutil
             d = profile_dir(account)
             if os.path.isdir(d):
-                _shutil.rmtree(d, ignore_errors=True)
+                shutil.rmtree(d, ignore_errors=True)
             return {"ok": True, "account": account}
+        if name == "runtime_status":
+            py = _venv_python()
+            return {"ok": True,
+                    "runtime_dir": RUNTIME_DIR,
+                    "venv_ready": os.path.exists(py),
+                    "profiles": list_profiles()}
         if name == "session_new":
             account = str(args["account"])
             cmd = ["new"]
@@ -401,6 +470,7 @@ def send(msg: dict) -> None:
 
 
 def main() -> None:
+    # bootstrapping is lazy: only happens when a tool that needs the CLI runs
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -418,7 +488,7 @@ def main() -> None:
                   "result": {"protocolVersion": "2024-11-05",
                              "capabilities": {"tools": {"listChanged": False}},
                              "serverInfo": {"name": "spark-gpu",
-                                            "version": "1.0.0"}}})
+                                            "version": "2.0.0"}}})
         elif method == "notifications/initialized":
             continue
         elif method == "tools/list":
@@ -427,6 +497,20 @@ def main() -> None:
         elif method == "tools/call":
             name = params.get("name", "")
             args = params.get("arguments") or {}
+            # ensure runtime before anything that talks to the Colab CLI
+            if name not in ("account_begin_login", "account_finish_login",
+                            "account_list", "account_remove", "runtime_status"):
+                try:
+                    ensure_runtime()
+                except Exception as exc:
+                    result = {"ok": False,
+                              "error": f"Runtime bootstrap failed: {exc}"}
+                    text = json.dumps(result, ensure_ascii=False, indent=2)
+                    send({"jsonrpc": "2.0", "id": req_id,
+                          "result": {"content": [{"type": "text",
+                                                  "text": text}],
+                                     "isError": True}})
+                    continue
             result = handle_call(name, args)
             text = json.dumps(result, ensure_ascii=False, indent=2)
             send({"jsonrpc": "2.0", "id": req_id,
